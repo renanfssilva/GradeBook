@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TARGETS: "test/GradeBook.Tests/GradeBook.Tests.csproj"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: |
+          for t in $TARGETS; do
+            dotnet restore "$t" 2>&1 | tee -a restore.log || { grep -E "error|warning NU1" restore.log | head -20 | sed 's/^/::error::/'; exit 1; }
+          done
+
+      - name: Build
+        run: |
+          for t in $TARGETS; do
+            dotnet build "$t" --no-restore -c Release 2>&1 | tee -a build.log || { grep -E " error " build.log | sort -u | head -30 | sed 's/^/::error::/'; exit 1; }
+          done
+
+      - name: Test
+        run: |
+          for t in $TARGETS; do
+            dotnet test "$t" --no-build -c Release 2>&1 | tee -a test.log || { grep -E "Failed|error" test.log | head -30 | sed 's/^/::error::/'; exit 1; }
+          done
+
+      - name: Vulnerable packages (including transitive)
+        run: |
+          status=0
+          for t in $TARGETS; do
+            dotnet list "$t" package --vulnerable --include-transitive 2>&1 | tee vuln.txt
+            if grep -qE "^\s+>" vuln.txt; then
+              grep -E "^\s+>|Project" vuln.txt | sed 's/^/::error::/'
+              status=1
+            fi
+          done
+          exit $status
